@@ -93,6 +93,28 @@ Best is to copy/paste it from there - **without http://**
 | Example Dl3       | vbus.net                  |                | 7053 (Default) | Channel x   | d01234567890.vbus.io             | 
  
  
+#### DeltaSol BX firmware 3.03
+
+The adapter checks the firmware in the live packet from address `0x7421`.
+Other versions at this address remain read-only. The BX Plus uses a different address.
+The mapping comes from the [RESOL RPT 3.03 parameter list](https://www.resol.de/software/RPT/Files/BX_3.03.zip).
+
+| State under Actions | Values |
+| --- | --- |
+| Handbetrieb1 through Handbetrieb3 | 0 Auto, 1 On, 2 Off, 3 Minimum, 4 Maximum |
+| Handbetrieb4 | 0 Auto, 1 On, 2 Off |
+| MinDrehzahl1 through MinDrehzahl3 | Minimum speed in 5% steps, starting at 20%, 20%, 30% respectively |
+| MaxDrehzahl1 through MaxDrehzahl3 | Maximum speed from 20% to 100% in 5% steps |
+| OWaermeabfuhr1 | 0 Disable, 1 Enable automatic heat dissipation |
+
+Existing installations may still show the obsolete Pumpe1 state. Migrate automations
+explicitly, as the mode numbers above differ from its labels. Check the hydraulic scheme
+before manual operation and return the relay to Auto afterwards. Speed limits do not
+directly set PWM. Enabling heat dissipation does not force the output on.
+The adapter requests a non-saving write, checks the response and reads back the setting.
+Wait for confirmation before issuing another command. The controller may restrict
+available modes depending on the installation.
+
 #### Sending commands to resol device
 
 Edit the file of your controller you will find in the installed directory 'lib\resol-setup'
