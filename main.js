@@ -12,6 +12,7 @@
 const utils = require('@iobroker/adapter-core');
 // Load modules here, e.g.:
 const vbus = require('resol-vbus');
+const bx = require('./lib/deltasol-bx');
 const _ = require('lodash');
 const fs = require('fs');
 const path = require('path');
@@ -249,7 +250,7 @@ class resol extends utils.Adapter {
             this.log.debug('[generateDP]->setupResolType: ' + JSON.stringify(setupResolType));
             const controllerSetupFile = distPath + setupResolType.setup + '.js';
             this.log.debug('[generateDP] Loading Controller-config-file: ' + controllerSetupFile);
-            this.loadJsonFile(controllerSetupFile)
+            await this.loadJsonFile(controllerSetupFile)
                 .then(controllerSetupItems => {
                     this.log.debug('[generateDP] Controller-config-file content: ' + JSON.stringify(controllerSetupItems));
                     jsoncontrollerSetupItems = JSON.parse(String(controllerSetupItems));
@@ -268,12 +269,13 @@ class resol extends utils.Adapter {
                                 min: item.min,
                                 max: item.max,
                                 states: item.states,
+                                ...(item.step ? {step: item.step, unit: item.unit} : {}),
                                 role: thisRole,
                                 read: true,
                                 write: true
                             },
                             native: {}
-                        }, null);
+                        }, resolAddr === 0x7421 ? undefined : null);
                         this.subscribeStates(resolId + actionPath + item.dpName);
                     });
                 })
@@ -469,9 +471,34 @@ class resol extends utils.Adapter {
     }
 
 
+    async updateBX(action) {
+        if (this.bxBusy || this.bxVersion !== '3.03') {
+            if (action) this.log.warn('BX busy or unsupported firmware, command skipped');
+            return;
+        }
+        this.bxBusy = true;
+        try {
+            if (!jsoncontrollerSetupItems) await this.generateDP(myDeviceAddress, myDeviceID);
+            if (!jsoncontrollerSetupItems) return;
+            const values = await bx.transfer(ctx.connection, this.bxVersion, jsoncontrollerSetupItems, action);
+            for (const [name, value] of Object.entries(values)) {
+                await this.setStateAsync(myDeviceID + actionPath + name, value, true);
+            }
+        } catch (error) {
+            this.log.warn('DeltaSol BX: ' + error.message);
+        } finally {
+            this.bxBusy = false;
+        }
+    }
+
     async onStateChange(id, state) {
         // Warning, state can be null if it was deleted
         if (state && !state.ack) {
+            if (myDeviceAddress === 0x7421) {
+                const prefix = this.namespace + '.' + myDeviceID + actionPath;
+                if (id.startsWith(prefix)) await this.updateBX({id: id.slice(prefix.length), value: state.val});
+                return;
+            }
             this.log.debug('Change on Object: ' + JSON.stringify(id));
             this.log.debug('State of Object: ' + JSON.stringify(state));
             this.log.debug('State :' + state.val);
@@ -660,6 +687,7 @@ class resol extends utils.Adapter {
                     this.log.info('Connection established');
                     this.setStateAsync('info.connection', true, true);
                 } else {
+                    this.bxVersion = null;
                     this.log.info('Connection state changed to ' + connectionState);
                     this.setStateAsync('info.connection', false, true);
                 }
@@ -742,7 +770,7 @@ class resol extends utils.Adapter {
                         myDeviceAddress = data[1].addressId;
                         this.log.debug('myDeviceAddress: ' + myDeviceAddress+' myDeviceVersion: '+myDeviceVersion);
                         myDeviceID = data[1].deviceId;
-                        this.generateDP(myDeviceAddress, myDeviceID);
+                        if (myDeviceAddress !== 0x7421) this.generateDP(myDeviceAddress, myDeviceID);
                     }
                     const thisContext = {
                         connection: ctx.connection,
@@ -750,7 +778,12 @@ class resol extends utils.Adapter {
                         deviceID: myDeviceID,
                         deviceVersion: myDeviceVersion
                     };
-                    this.loadMyConfig(thisContext);
+                    if (myDeviceAddress === 0x7421) {
+                        this.bxVersion = bx.firmware(data);
+                        this.updateBX();
+                    } else {
+                        this.loadMyConfig(thisContext);
+                    }
                 }
                 // iterate over all data to create datapoints
                 _.forEach(data, (item) => {
